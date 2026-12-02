@@ -28,18 +28,19 @@ today's agent run. Replace ``utils/seed.py`` with your agent's output and
 
 from pathlib import Path
 
-from utils import seed, store
+from utils import labels, seed, store
 
 import streamlit as st
 
 st.set_page_config(
-    page_title="Cairn Reorder desk",
+    page_title="凯恩补货审批台",
     page_icon=":material/inventory:",
     layout="wide",
 )
 
 # Without a sidebar, the header shows the full logo, so there is no icon_image.
 STATIC = Path(__file__).parent / "static"
+st.html(STATIC / "streamlit-zh.html", unsafe_allow_javascript=True)
 logo_variant = "dark" if st.context.theme.type == "dark" else "light"
 st.logo(STATIC / f"logo-{logo_variant}.svg", size="large")
 
@@ -49,13 +50,13 @@ page = st.navigation(
     [
         st.Page(
             "app_pages/queue.py",
-            title="Review queue",
+            title="待审核队列",
             icon=":material/inbox:",
             default=True,
         ),
-        st.Page("app_pages/activity.py", title="Activity", icon=":material/history:"),
+        st.Page("app_pages/activity.py", title="审批记录", icon=":material/history:"),
         st.Page(
-            "app_pages/guardrails.py", title="Guardrails", icon=":material/shield:"
+            "app_pages/guardrails.py", title="审批规则", icon=":material/shield:"
         ),
     ],
     position="top",
@@ -69,16 +70,16 @@ run = proposals["created_at"].min()
 def reset_demo() -> None:
     store.reset_demo()
     st.session_state.pop("drafts", None)
-    st.toast("Reset to a fresh agent run", icon=":material/restart_alt:")
+    st.toast("已重置为今日的补货提案", icon=":material/restart_alt:")
 
 
 with st.container(horizontal=True, vertical_alignment="center"):
     with st.container(gap=None):
         st.title(page.title, icon=page.icon, anchor=False)
         st.caption(
-            f"Replenishment agent run {run:%a %b %-d, %-I:%M %p} · "
-            f"{len(proposals)} proposals across {proposals['location'].nunique()} "
-            f"distribution centers · {len(pending)} awaiting review"
+            f"补货智能体运行于 {labels.month_day(run)} {run:%H:%M} · "
+            f"{proposals['location'].nunique()} 个配送中心共 {len(proposals)} 条提案 · "
+            f"{len(pending)} 条待审核"
         )
     with st.container(
         horizontal=True,
@@ -86,12 +87,12 @@ with st.container(horizontal=True, vertical_alignment="center"):
         vertical_alignment="center",
         width="content",
     ):
-        st.badge("Agent run complete", icon=":material/smart_toy:", color="green")
+        st.badge("智能体已完成运行", icon=":material/smart_toy:", color="green")
         action = st.menu_button(
             ":material/more_vert:",
-            [":material/restart_alt: Reset demo data"],
+            [":material/restart_alt: 重置演示数据"],
             type="tertiary",
-            help="More options",
+            help="更多选项",
             key="app_menu",
         )
 if action:
@@ -101,7 +102,6 @@ if action:
 page.run()
 
 st.caption(
-    f"Synthetic data for a fictional retailer: {len(seed.ITEMS)} SKUs, "
-    f"{len(seed.LOCATIONS)} distribution centers. Your decisions stay in this "
-    "session, and a new session starts from today's agent run."
+    f"演示数据包含 {len(seed.ITEMS)} 种商品和 {len(seed.LOCATIONS)} 个配送中心。"
+    "审批结果仅保存在当前会话，新会话从今日的补货提案开始。"
 )

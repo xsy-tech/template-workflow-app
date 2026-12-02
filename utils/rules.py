@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
+from utils import labels
 
 if TYPE_CHECKING:
     from utils import store
@@ -19,11 +20,9 @@ FLAGS = ["Over cap", "Low confidence", "New supplier", "Demand spike", "Due toda
 
 
 def money(value: float) -> str:
-    if abs(value) >= 1e6:
-        return f"${value / 1e6:.2f}M"
     if abs(value) >= 1e4:
-        return f"${value / 1e3:.0f}k"
-    return f"${value:,.0f}"
+        return f"{value / 1e4:,.1f} 万美元"
+    return f"{value:,.0f} 美元"
 
 
 def enrich(proposals: pd.DataFrame, policies: pd.DataFrame) -> pd.DataFrame:
@@ -68,23 +67,21 @@ def validate(
     """Why ``decision`` can't be written, or ``None`` when it can."""
     policy = policies.loc[proposal["category"]]
     if decision.action == "reject":
-        return None if decision.note.strip() else "Add a note to reject"
+        return None if decision.note.strip() else "请填写驳回原因。"
     if decision.action == "hold":
         return None
     quantity = decision.final_qty
     if quantity <= 0:
-        return "Order at least one case, or reject the proposal"
+        return "请至少订购一箱，或驳回提案。"
     if quantity % proposal["case_pack"]:
-        return f"Order whole cases of {proposal['case_pack']}"
+        return f"订购数量须为整箱，每箱 {proposal['case_pack']} 件。"
     value = quantity * proposal["unit_cost"]
     if value > policy["order_cap"]:
-        return (
-            f"{money(value)} is over the {proposal['category'].lower()} order cap "
-            f"of {money(policy['order_cap'])}"
-        )
+        category = labels.CATEGORIES.get(proposal["category"], proposal["category"])
+        return f"{money(value)} 超过{category}的订单上限 {money(policy['order_cap'])}。"
     change = abs(quantity / proposal["proposed_qty"] - 1) * 100
     if change > policy["max_change_pct"] and not decision.note.strip():
-        return f"Add a note for a change over {policy['max_change_pct']:.0f}%"
+        return f"数量变动超过 {policy['max_change_pct']:.0f}%，请填写原因。"
     return None
 
 

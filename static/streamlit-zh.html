@@ -1,0 +1,203 @@
+<script id="workflow-chinese">
+(() => {
+    const language = "zh-CN";
+    document.documentElement.lang = language;
+    if (window.workflowChineseObserver) return;
+
+    // Framework labels from the pinned Streamlit preview. App text is set in Python.
+    const labels = new Map(Object.entries({
+        "Skip to main content": "跳转到主要内容",
+        "App pages": "应用页面",
+        "Main menu": "主菜单",
+        "Deploy": "部署",
+        "Settings": "设置",
+        "Theme": "主题",
+        "System": "跟随系统",
+        "Light": "浅色",
+        "Dark": "深色",
+        "Rerun": "重新运行",
+        "Auto rerun": "自动重新运行",
+        "Stop": "停止",
+        "Running...": "运行中…",
+        "Running…": "运行中…",
+        "Clear cache": "清除缓存",
+        "Clear caches": "清除缓存",
+        "Are you sure you want to clear the app's function caches?": "要清除应用的函数缓存吗？",
+        "This will remove all cached entries from functions using": "此操作将清除使用以下装饰器的函数缓存条目",
+        "and": "和",
+        "Print": "打印",
+        "Record screen": "录制屏幕",
+        "Record a screencast": "录制屏幕",
+        "Start recording": "开始录制",
+        "Stop recording": "停止录制",
+        "Copy version to clipboard": "复制版本号",
+        "Get help": "获取帮助",
+        "Report a bug": "报告问题",
+        "About": "关于",
+        "Close": "关闭",
+        "Cancel": "取消",
+        "OK": "确定",
+        "Confirm": "确认",
+        "Done": "完成",
+        "Continue": "继续",
+        "Dismiss": "关闭提示",
+        "more_vert icon": "更多选项",
+        "Logo": "应用标志",
+        "auto_awesome icon": "快捷批准",
+        "block icon": "限制",
+        "edit_note icon": "编辑备注",
+        "error icon": "错误",
+        "help icon": "帮助",
+        "inventory icon": "库存",
+        "local_shipping icon": "供应商",
+        "priority_high icon": "优先级",
+        "receipt_long icon": "采购单",
+        "smart_toy icon": "智能体",
+        "warehouse icon": "配送中心",
+        "Show/hide columns": "显示或隐藏列",
+        "Show all columns": "显示所有列",
+        "Hide all columns": "隐藏所有列",
+        "Select all": "全选",
+        "Show all": "全部显示",
+        "Hide all": "全部隐藏",
+        "Reset columns": "重置列",
+        "Reset to defaults": "恢复默认设置",
+        "Download as CSV": "下载 CSV",
+        "Download as PNG": "下载 PNG",
+        "Download as SVG": "下载 SVG",
+        "Search": "搜索",
+        "Search...": "搜索…",
+        "Search…": "搜索…",
+        "Search in table": "在表格中搜索",
+        "Search columns": "搜索列",
+        "No results": "无搜索结果",
+        "No results found": "无搜索结果",
+        "Previous Result": "上一条结果",
+        "Next Result": "下一条结果",
+        "Close Search": "关闭搜索",
+        "Previous match": "上一条匹配",
+        "Next match": "下一条匹配",
+        "Fullscreen": "全屏",
+        "Exit fullscreen": "退出全屏",
+        "Close fullscreen": "退出全屏",
+        "Show data": "查看图表数据",
+        "Show chart": "返回图表",
+        "Hide data": "隐藏图表数据",
+        "Chart data": "图表数据",
+        "Press Enter to apply": "按回车键应用",
+        "Increase": "增加",
+        "Decrease": "减少",
+        "Clear search": "清除搜索",
+        "Deploy this app using...": "选择应用部署方式",
+        "Streamlit Community Cloud": "Streamlit 社区云",
+        "For community, always free": "面向社区，永久免费",
+        "For personal hobbies and learning": "适用于个人兴趣和学习",
+        "Deploy unlimited public apps": "部署不限数量的公开应用",
+        "Explore and learn from Streamlit’s community and popular apps": "探索社区和热门应用，学习 Streamlit",
+        "Deploy now": "立即部署",
+        "Learn more": "了解更多",
+        "For enterprise": "面向企业",
+        "Enterprise-level security, support, and fully managed infrastructure": "企业级安全、技术支持和全托管基础设施",
+        "Deploy unlimited private apps with role-based sharing": "部署不限数量的私有应用，按角色共享",
+        "Integrate with Snowflake’s full data stack": "可与 Snowflake 全套数据服务集成",
+        "Start trial": "开始试用",
+        "Other platforms": "其他平台",
+        "For custom deployment": "适用于自定义部署",
+        "Deploy on your own hardware or cloud service": "部署到自有硬件或云服务",
+        "Set up and maintain your own authentication, resources, and costs": "自行配置身份验证、维护资源和管理费用",
+    }));
+    const textScope = [
+        "[data-testid=stHeader]",
+        "[data-testid=stMainMenuList]",
+        "[data-testid=stStatusWidget]",
+        "[role=dialog]",
+        "[role=tooltip]",
+        "[role=menu]",
+        "[data-testid=stDataFrame]",
+        "[data-testid=stDataFrameColumnVisibilityMenu]",
+        "[data-testid=stElementToolbar]",
+    ].join(",");
+    const dataScope = [
+        "script", "style", "canvas", "[role=gridcell]", "[contenteditable=true]",
+        "[data-testid=stText]",
+    ].join(",");
+    const attributes = ["aria-label", "aria-description", "title", "placeholder", "alt"];
+
+    function translate(value) {
+        const text = value.trim();
+        let label = labels.get(text);
+        if (!label && text.startsWith("Help for ")) {
+            label = "查看帮助：" + text.slice("Help for ".length);
+        }
+        if (!label && text.includes(": ")) {
+            const separator = text.indexOf(": ");
+            const action = labels.get(text.slice(0, separator));
+            if (action) label = action + "：" + text.slice(separator + 2);
+        }
+        if (!label && /^(?:\d+ of )?\d+ results?$/.test(text)) {
+            label = text.replace(" of ", " / ").replace(/ results?$/, " 条结果");
+        }
+        return label ? value.replace(text, label) : value;
+    }
+
+    function translateAttributes(element) {
+        if (element.closest(dataScope)) return;
+        if (element.matches("input[data-testid=search-input]") && !element.hasAttribute("aria-label")) {
+            element.setAttribute("aria-label", "在表格中搜索");
+        }
+        for (const name of attributes) {
+            const value = element.getAttribute(name);
+            if (value === null) continue;
+            const translated = translate(value);
+            if (translated !== value) element.setAttribute(name, translated);
+        }
+    }
+
+    function translateText(node) {
+        const element = node.parentElement;
+        if (!element?.closest(textScope) || element.closest(dataScope)) return;
+        if (element.closest("[data-testid=stMarkdownContainer]") &&
+            element.closest("p")?.querySelector("code")?.textContent !== "@st.cache_data") return;
+        const translated = translate(node.data);
+        if (translated !== node.data) node.data = translated;
+    }
+
+    function translateTree(node) {
+        if (node.nodeType === Node.TEXT_NODE) {
+            translateText(node);
+        } else if (node.nodeType === Node.ELEMENT_NODE) {
+            if (node.closest(dataScope)) return;
+            translateAttributes(node);
+            const descendants = document.createTreeWalker(
+                node, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+                { acceptNode: child => child.nodeType === Node.ELEMENT_NODE && child.matches(dataScope)
+                    ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT }
+            );
+            while (descendants.nextNode()) {
+                const child = descendants.currentNode;
+                if (child.nodeType === Node.ELEMENT_NODE) translateAttributes(child);
+                else translateText(child);
+            }
+        }
+    }
+
+    translateTree(document.body);
+    const observer = new MutationObserver(records => {
+        for (const record of records) {
+            if (record.type === "attributes") translateAttributes(record.target);
+            else if (record.type === "characterData") translateText(record.target);
+            else for (const node of record.addedNodes) translateTree(node);
+        }
+    });
+    observer.observe(document.body, {
+        subtree: true, childList: true, characterData: true,
+        attributes: true, attributeFilter: attributes,
+    });
+    window.workflowChineseObserver = observer;
+})();
+</script>
+<style>
+[data-testid="stElementContainer"]:has(> [data-testid="stHtml"] #workflow-chinese) {
+    display: none;
+}
+</style>

@@ -13,6 +13,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+from utils import labels
 
 import streamlit as st
 
@@ -47,15 +48,15 @@ def stock_projection(proposal: pd.Series, order_qty: int) -> dict[str, Any]:
     dates = pd.date_range(date.today(), periods=len(days), freq="D")
     data = pd.DataFrame(
         {
-            "day": dates,
-            "With the order": np.maximum(with_order, 0).round(),
-            "Without the order": np.maximum(without, 0).round(),
-            "Safety stock": round(proposal["weekly_forecast"]),
+            "日期": dates,
+            "下单后库存": np.maximum(with_order, 0).round(),
+            "不下单时的库存": np.maximum(without, 0).round(),
+            "安全库存": round(proposal["weekly_forecast"]),
         }
     )
     marks: list[dict[str, Any]] = [
         {
-            "name": "Arrives",
+            "name": "到货",
             "xAxis": (date.today() + timedelta(days=arrival_day)).isoformat(),
         }
     ]
@@ -63,7 +64,7 @@ def stock_projection(proposal: pd.Series, order_qty: int) -> dict[str, Any]:
     if stockout.size:
         marks.append(
             {
-                "name": "Stockout",
+                "name": "缺货",
                 "xAxis": (date.today() + timedelta(days=int(stockout[0]))).isoformat(),
             }
         )
@@ -71,14 +72,18 @@ def stock_projection(proposal: pd.Series, order_qty: int) -> dict[str, Any]:
         "dataset": {"source": data},
         "legend": LEGEND,
         "grid": {"left": 8, "right": 16, "top": 36, "bottom": 8, "containLabel": True},
-        "tooltip": {"trigger": "axis", "valueFormatter": "%,d units"},
-        "xAxis": {"type": "time", "splitLine": {"show": False}},
+        "tooltip": {"trigger": "axis", "valueFormatter": "%,d 件"},
+        "xAxis": {
+            "type": "time",
+            "axisLabel": {"formatter": "{M}月{d}日"},
+            "splitLine": {"show": False},
+        },
         "yAxis": {"type": "value"},
         "series": [
             {
                 "type": "line",
-                "name": "With the order",
-                "encode": {"x": "day", "y": "With the order"},
+                "name": "下单后库存",
+                "encode": {"x": "日期", "y": "下单后库存"},
                 "showSymbol": False,
                 "lineStyle": {"width": 2.5},
                 "areaStyle": {"opacity": 0.12},
@@ -92,15 +97,15 @@ def stock_projection(proposal: pd.Series, order_qty: int) -> dict[str, Any]:
             },
             {
                 "type": "line",
-                "name": "Without the order",
-                "encode": {"x": "day", "y": "Without the order"},
+                "name": "不下单时的库存",
+                "encode": {"x": "日期", "y": "不下单时的库存"},
                 "showSymbol": False,
                 "lineStyle": {"width": 2, "type": "dashed"},
             },
             {
                 "type": "line",
-                "name": "Safety stock",
-                "encode": {"x": "day", "y": "Safety stock"},
+                "name": "安全库存",
+                "encode": {"x": "日期", "y": "安全库存"},
                 "showSymbol": False,
                 "lineStyle": {"width": 1.5, "type": "dotted"},
             },
@@ -115,31 +120,31 @@ def demand(proposal: pd.Series) -> dict[str, Any]:
     weeks = pd.date_range(start, periods=len(history) + len(forecast), freq="7D")
     data = pd.DataFrame(
         {
-            "week": [f"{week:%b %-d}" for week in weeks],
-            "Sold": [*history] + [None] * len(forecast),
-            "Forecast": [None] * (len(history) - 1) + [history[-1], *forecast],
+            "周起始日期": [labels.month_day(week) for week in weeks],
+            "实际销量": [*history] + [None] * len(forecast),
+            "需求预测": [None] * (len(history) - 1) + [history[-1], *forecast],
         }
     )
     return {
         "dataset": {"source": data},
         "legend": LEGEND,
         "grid": {"left": 8, "right": 16, "top": 36, "bottom": 8, "containLabel": True},
-        "tooltip": {"trigger": "axis", "valueFormatter": "%,d units"},
+        "tooltip": {"trigger": "axis", "valueFormatter": "%,d 件"},
         "xAxis": {"type": "category", "axisTick": {"show": False}},
         "yAxis": {"type": "value"},
         "series": [
             {
                 "type": "bar",
-                "name": "Sold",
-                "encode": {"x": "week", "y": "Sold"},
+                "name": "实际销量",
+                "encode": {"x": "周起始日期", "y": "实际销量"},
                 # Past sales stay neutral so the forecast stands out.
                 "itemStyle": {"color": theme("grayColor"), "opacity": 0.55},
                 "barCategoryGap": "30%",
             },
             {
                 "type": "line",
-                "name": "Forecast",
-                "encode": {"x": "week", "y": "Forecast"},
+                "name": "需求预测",
+                "encode": {"x": "周起始日期", "y": "需求预测"},
                 "symbolSize": 6,
                 "lineStyle": {"width": 2.5, "type": "dashed"},
             },
@@ -157,20 +162,25 @@ def decisions_per_day(decisions: pd.DataFrame) -> dict[str, Any]:
         .reindex(columns=list(ACTION_COLORS))
         .fillna(0)
         .reset_index()
+        .rename(columns={"day": "日期", **labels.OUTCOMES})
     )
     return {
         "dataset": {"source": counts},
         "legend": LEGEND,
         "grid": {"left": 8, "right": 16, "top": 36, "bottom": 8, "containLabel": True},
-        "tooltip": {"trigger": "axis", "valueFormatter": "%d proposals"},
-        "xAxis": {"type": "time", "splitLine": {"show": False}},
+        "tooltip": {"trigger": "axis", "valueFormatter": "%d 项提案"},
+        "xAxis": {
+            "type": "time",
+            "axisLabel": {"formatter": "{M}月{d}日"},
+            "splitLine": {"show": False},
+        },
         "yAxis": {"type": "value"},
         "series": [
             {
                 "type": "bar",
-                "name": action,
+                "name": labels.OUTCOMES[action],
                 "stack": "decisions",
-                "encode": {"x": "day", "y": action},
+                "encode": {"x": "日期", "y": labels.OUTCOMES[action]},
                 "itemStyle": {"color": theme(color)},
                 "barMaxWidth": 18,
             }
@@ -189,22 +199,24 @@ def acceptance_by_category(decisions: pd.DataFrame) -> dict[str, Any]:
         .mul(100)
         .round()
         .reset_index()
+        .replace({"category": labels.CATEGORIES})
+        .rename(columns={"category": "商品类别", "accepted": "采纳率"})
     )
     return {
         "dataset": {"source": shares},
         "grid": {"left": 8, "right": 40, "top": 8, "bottom": 8, "containLabel": True},
-        "tooltip": {"trigger": "axis", "valueFormatter": "%.0f%% approved unchanged"},
+        "tooltip": {"trigger": "axis", "valueFormatter": "%.0f%% 按建议批准"},
         "xAxis": {"type": "value", "max": 100, "axisLabel": {"formatter": "{value}%"}},
         "yAxis": {"type": "category", "axisTick": {"show": False}},
         "series": [
             {
                 "type": "bar",
-                "encode": {"x": "accepted", "y": "category"},
+                "encode": {"x": "采纳率", "y": "商品类别"},
                 "barMaxWidth": 22,
                 "label": {
                     "show": True,
                     "position": "right",
-                    "formatter": "{@accepted}%",
+                    "formatter": "{@采纳率}%",
                 },
             }
         ],

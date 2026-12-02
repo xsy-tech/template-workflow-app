@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
 import numpy as np
+from utils import labels
 
 AGENT_RUN = time(5, 12)
 TARGET_COVER_WEEKS = 6
@@ -21,6 +22,13 @@ LOCATIONS = ["Reno DC", "Columbus DC", "Allentown DC"]
 CATEGORIES = ["Outerwear", "Footwear", "Camping", "Packs", "Accessories"]
 PRIORITIES = ["Critical", "High", "Normal"]
 REVIEWERS = ["Maya Lin", "Omar Haddad", "Jess Park", "Tomás Ruiz"]
+DEMAND_DRIVERS = {
+    "holiday peak": "节日销售高峰",
+    "steady demand": "需求平稳",
+    "cold snap": "寒潮",
+    "off-season": "销售淡季",
+    "holiday gifting": "节日送礼需求",
+}
 
 
 @dataclass(frozen=True)
@@ -129,38 +137,37 @@ def _proposal(
     previous = float(history[-5:-1].mean())
     reasoning = [
         (
-            "Checked stock",
-            f"{on_hand:,} units on hand at {location}"
-            + (f" and {on_order:,} on order" if on_order else ", none on order")
-            + f": about {days_to_stockout:.0f} days of demand.",
+            "核查库存",
+            f"{labels.LOCATIONS[location]}现有库存 {on_hand:,} 件，在途 {on_order:,} 件，"
+            f"预计可满足约 {days_to_stockout:.0f} 天的需求。",
         ),
         (
-            "Forecast demand",
-            f"{weekly:,.0f} units a week over the next 4 weeks, "
-            f"{weekly / previous - 1:+.0%} vs. the last 4 ({item.season_driver}).",
+            "预测需求",
+            f"未来 4 周预计每周需求 {weekly:,.0f} 件，较前 4 周变动 "
+            f"{weekly / previous - 1:+.0%}（{DEMAND_DRIVERS[item.season_driver]}）。",
         ),
         (
-            "Checked supplier",
-            f"{supplier.name}: {lead}-day lead time, "
+            "核查供应商",
+            f"{labels.SUPPLIERS[supplier.name]}的交货周期为 {lead} 天，"
             + (
-                "no delivery history yet (first order)."
+                "首次下单，暂无交付记录。"
                 if supplier.new
-                else f"{supplier.on_time:.0%} of orders on time over 90 days."
+                else f"过去 90 天的准时交付率为 {supplier.on_time:.0%}。"
             ),
         ),
         (
-            "Sized the order",
-            f"{TARGET_COVER_WEEKS} weeks of cover minus stock and open orders, "
-            f"rounded up to {cases} cases of {item.case_pack}.",
+            "计算订购数量",
+            f"以覆盖 {TARGET_COVER_WEEKS} 周需求为目标，扣除现有及在途库存后，"
+            f"向上取整至 {cases} 箱，每箱 {item.case_pack} 件。",
         ),
     ]
     if spike:
         reasoning.insert(
             2,
             (
-                "Flagged a demand spike",
-                f"Last week sold {history[-1] / previous:.1f}× the 4-week average. "
-                "The forecast counts half of it, so check before approving.",
+                "风险提示：需求激增",
+                f"上周销量为此前 4 周平均值的 {history[-1] / previous:.1f} 倍。"
+                "预测按激增幅度的一半计入，建议核实后再批准。",
             ),
         )
     return {
@@ -254,19 +261,19 @@ def decision_history(today: date, days: int = 30) -> list[dict[str, object]]:
 def _history_note(rng: np.random.Generator, action: str) -> str | None:
     notes = {
         "Approved with changes": [
-            "Trimmed to match the open PO from last week.",
-            "Raised for the regional cold-weather promo.",
-            "Rounded to a full pallet.",
-            "Supplier capacity is limited this month.",
+            "已减少订购量，以配合上周尚未交付的采购订单。",
+            "为区域寒冷天气促销增加订购量。",
+            "订购数量调整至整托盘。",
+            "供应商本月产能有限。",
         ],
         "Rejected": [
-            "Duplicate of a transfer from Columbus.",
-            "Discontinued colorway, clearing stock instead.",
-            "Spike was a one-off bulk order.",
+            "与哥伦布配送中心的调拨单重复。",
+            "该配色已停产，改为清理库存。",
+            "需求激增源于一次性批量订单。",
         ],
         "Held": [
-            "Waiting on the supplier's revised price.",
-            "Check with merchandising.",
+            "正在等待供应商更新报价。",
+            "需向商品团队确认。",
         ],
     }
     if action in notes:
