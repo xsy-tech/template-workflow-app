@@ -1,27 +1,18 @@
-"""Reads and writeback for Cairn Reorder desk, on SQLite through ``st.connection``.
-
-This public demo gives every browser session its own database, seeded with
-today's agent run, so one visitor's decisions never change what others see.
-A real review queue shares one database: point ``connection`` at your
-warehouse (for example ``st.connection("snowflake")``), keep the same
-functions, and cache the reads with ``st.cache_data``, clearing them after
-each write.
-"""
+"""Session-scoped reads and writeback on externally provisioned PostgreSQL."""
 
 from __future__ import annotations
 
 import json
 import os
-import tempfile
-import time
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import pandas as pd
 from sqlalchemy import CursorResult, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 
 import streamlit as st
 from streamlit.connections import SQLConnection
@@ -33,79 +24,39 @@ if TYPE_CHECKING:
 ACTIONS = {"approve": "Approved", "hold": "Held", "reject": "Rejected"}
 STATUSES = {"approve": "approved", "hold": "held", "reject": "rejected"}
 
-_SCHEMA = [
-    """
-    CREATE TABLE IF NOT EXISTS proposals (
-        id TEXT PRIMARY KEY, created_at TEXT, sku TEXT, product TEXT,
-        category TEXT, location TEXT, supplier TEXT, new_supplier INTEGER,
-        on_hand INTEGER, on_order INTEGER, weekly_forecast REAL,
-        lead_time_days INTEGER, case_pack INTEGER, unit_cost REAL,
-        proposed_qty INTEGER, confidence REAL, priority TEXT,
-        demand_spike INTEGER, cutoff TEXT, reasoning TEXT, history TEXT,
-        forecast TEXT, status TEXT, final_qty INTEGER, decided_by TEXT,
-        decided_at TEXT, note TEXT
-    )
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS decisions (
-        id INTEGER PRIMARY KEY AUTOINCREMENT, proposal_id TEXT,
-        decided_at TEXT, reviewer TEXT, action TEXT, product TEXT,
-        category TEXT, location TEXT, agent_qty INTEGER, final_qty INTEGER,
-        value REAL, note TEXT
-    )
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS policies (
-        category TEXT PRIMARY KEY, auto_approve_limit REAL,
-        order_cap REAL, max_change_pct REAL, min_confidence REAL,
-        updated_by TEXT, updated_at TEXT
-    )
-    """,
-    "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)",
-]
-
-
-_STALE_AFTER_S = 24 * 60 * 60
-
-
-def _database_dir() -> Path:
-    # Tests point this at a temporary folder with REORDER_DESK_DB_DIR.
-    folder = Path(
-        os.environ.get("REORDER_DESK_DB_DIR")
-        or Path(tempfile.gettempdir()) / "cairn-reorder-desk"
-    )
-    folder.mkdir(parents=True, exist_ok=True)
-    return folder
-
-
-def _remove_stale_databases(folder: Path) -> None:
-    cutoff = time.time() - _STALE_AFTER_S
-    for path in folder.glob("*.db"):
-        if path.stat().st_mtime < cutoff:
-            path.unlink(missing_ok=True)
+class DatabaseConfigurationError(ValueError):
+    pass
 
 
 def connection() -> SQLConnection:
-    """This session's database, created on first use."""
-    if "database" not in st.session_state:
-        folder = _database_dir()
-        _remove_stale_databases(folder)
-        st.session_state.database = str(folder / f"{uuid.uuid4().hex}.db")
-    path = Path(st.session_state.database)
-    # One connection per session, closed after an idle hour or when 500
-    # newer sessions have opened theirs. A closed one reopens its file.
+    """Use one pooled connection per app and scope all rows by session ID."""
+    dsn = os.environ.get("REORDER_DESK_DATABASE_URL", "")
+    try:
+        url = make_url(dsn)
+    except ArgumentError:
+        raise DatabaseConfigurationError("Invalid PostgreSQL DSN.") from None
+    if url.drivername not in ("postgresql", "postgresql+psycopg") or not url.host or not url.database:
+        raise DatabaseConfigurationError("An external PostgreSQL host and database are required.")
     return st.connection(
-        f"reorder_desk_{path.stem}",
+        "reorder_desk",
         type="sql",
-        url=f"sqlite:///{path}",
-        max_entries=500,
-        ttl=3600,
+        url=url.set(drivername="postgresql+psycopg"),
+        pool_pre_ping=True,
+        connect_args={"connect_timeout": 5},
     )
+
+
+def _session_id() -> str:
+    if "reorder_session_id" not in st.session_state:
+        st.session_state.reorder_session_id = uuid.uuid4().hex
+    return st.session_state.reorder_session_id
 
 
 def _insert(session: Session, table: str, rows: list[dict[str, object]]) -> None:
     if not rows:
         return
+    session_id = _session_id()
+    rows = [{**row, "session_id": session_id} for row in rows]
     columns = list(rows[0])
     session.execute(
         text(
@@ -116,19 +67,34 @@ def _insert(session: Session, table: str, rows: list[dict[str, object]]) -> None
     )
 
 
-def reset_demo(today: date | None = None) -> None:
-    """Replace everything with a fresh agent run and a month of history."""
-    today = today or date.today()
+def _seed_session(today: date, *, force: bool) -> None:
+    scope = {"session_id": _session_id(), "today": today, "force": force}
     with connection().session as session:
-        for statement in _SCHEMA:
-            session.execute(text(statement))
-        for table in ("proposals", "decisions", "policies", "meta"):
-            session.execute(text(f"DELETE FROM {table}"))
-        _insert(session, "proposals", seed.proposals(today))
-        _insert(session, "decisions", seed.decision_history(today))
+        session.execute(
+            text("INSERT INTO reorder_sessions (id) VALUES (:session_id) ON CONFLICT (id) DO NOTHING"),
+            scope,
+        )
+        result = session.execute(
+            text(
+                "UPDATE reorder_sessions SET seeded_for = :today WHERE id = :session_id "
+                "AND (seeded_for IS DISTINCT FROM :today OR :force)"
+            ),
+            scope,
+        )
+        if cast("CursorResult[Any]", result).rowcount == 0:
+            return
+        for table in ("reorder_proposals", "reorder_decisions", "reorder_policies"):
+            session.execute(text(f"DELETE FROM {table} WHERE session_id = :session_id"), scope)
+        generation = uuid.uuid4().hex
         _insert(
             session,
-            "policies",
+            "reorder_proposals",
+            [{**row, "generation": generation} for row in seed.proposals(today)],
+        )
+        _insert(session, "reorder_decisions", seed.decision_history(today))
+        _insert(
+            session,
+            "reorder_policies",
             [
                 {
                     "category": category,
@@ -139,39 +105,30 @@ def reset_demo(today: date | None = None) -> None:
                     "updated_by": "Cairn planning",
                     "updated_at": f"{today:%Y-%m-01}T09:00:00",
                 }
-                for category, (
-                    auto,
-                    cap,
-                    change,
-                    confidence,
-                ) in seed.DEFAULT_POLICIES.items()
+                for category, (auto, cap, change, confidence) in seed.DEFAULT_POLICIES.items()
             ],
         )
-        _insert(session, "meta", [{"key": "seeded_for", "value": today.isoformat()}])
         session.commit()
+
+
+def reset_demo(today: date | None = None) -> None:
+    """Replace the current session's data with a fresh run and history."""
+    _seed_session(today or date.today(), force=True)
 
 
 def ensure_ready() -> None:
-    """Seed this session's database with today's agent run, so cutoffs are current."""
-    with connection().session as session:
-        for statement in _SCHEMA:
-            session.execute(text(statement))
-        session.commit()
-        seeded = session.execute(
-            text("SELECT value FROM meta WHERE key = 'seeded_for'")
-        ).scalar()
-    if seeded != date.today().isoformat():
-        reset_demo()
+    """Seed the current session when it first loads or the date rolls over."""
+    _seed_session(date.today(), force=False)
 
 
-# Each session reads its own small SQLite file, so the reads aren't cached.
 def _read(sql: str) -> pd.DataFrame:
     with connection().engine.connect() as db:
-        return pd.read_sql(text(sql), db)
+        frame = pd.read_sql(text(sql), db, params={"session_id": _session_id()})
+    return frame.drop(columns="session_id")
 
 
 def load_proposals() -> pd.DataFrame:
-    frame = _read("SELECT * FROM proposals")
+    frame = _read("SELECT * FROM reorder_proposals WHERE session_id = :session_id")
     for column in ("created_at", "cutoff", "decided_at"):
         frame[column] = pd.to_datetime(frame[column])
     for column in ("reasoning", "history", "forecast"):
@@ -180,13 +137,15 @@ def load_proposals() -> pd.DataFrame:
 
 
 def load_decisions() -> pd.DataFrame:
-    frame = _read("SELECT * FROM decisions ORDER BY decided_at DESC")
+    frame = _read(
+        "SELECT * FROM reorder_decisions WHERE session_id = :session_id ORDER BY decided_at DESC"
+    )
     frame["decided_at"] = pd.to_datetime(frame["decided_at"])
     return frame
 
 
 def load_policies() -> pd.DataFrame:
-    frame = _read("SELECT * FROM policies")
+    frame = _read("SELECT * FROM reorder_policies WHERE session_id = :session_id")
     frame["updated_at"] = pd.to_datetime(frame["updated_at"])
     return frame.set_index("category").loc[seed.CATEGORIES]
 
@@ -202,8 +161,7 @@ class Decision:
 def record_decisions(decisions: list[Decision], reviewer: str) -> tuple[int, int]:
     """Write decisions back and log them. Returns (written, already decided).
 
-    A proposal that is already decided is skipped, so a repeated submit or a
-    second planner on a shared database can't decide it twice.
+    A final decision or a proposal replaced by a reset is skipped.
     """
     proposals = load_proposals()
     now = datetime.now().isoformat(timespec="seconds")
@@ -217,9 +175,10 @@ def record_decisions(decisions: list[Decision], reviewer: str) -> tuple[int, int
             final = 0 if decision.action == "reject" else decision.final_qty
             result = session.execute(
                 text(
-                    "UPDATE proposals SET status = :status, final_qty = :final, "
+                    "UPDATE reorder_proposals SET status = :status, final_qty = :final, "
                     "decided_by = :reviewer, decided_at = :now, note = :note "
-                    "WHERE id = :id AND status IN ('pending', 'held')"
+                    "WHERE session_id = :session_id AND id = :id AND generation = :generation "
+                    "AND status IN ('pending', 'held')"
                 ),
                 {
                     "status": STATUSES[decision.action],
@@ -228,6 +187,8 @@ def record_decisions(decisions: list[Decision], reviewer: str) -> tuple[int, int
                     "now": now,
                     "note": decision.note or None,
                     "id": decision.proposal_id,
+                    "session_id": _session_id(),
+                    "generation": row["generation"],
                 },
             )
             if not cast("CursorResult[Any]", result).rowcount:
@@ -235,7 +196,7 @@ def record_decisions(decisions: list[Decision], reviewer: str) -> tuple[int, int
             written += 1
             _insert(
                 session,
-                "decisions",
+                "reorder_decisions",
                 [
                     {
                         "proposal_id": decision.proposal_id,
@@ -262,9 +223,10 @@ def save_policies(policies: pd.DataFrame, reviewer: str) -> None:
         for category, row in policies.iterrows():
             session.execute(
                 text(
-                    "UPDATE policies SET auto_approve_limit = :auto, order_cap = :cap, "
+                    "UPDATE reorder_policies SET auto_approve_limit = :auto, order_cap = :cap, "
                     "max_change_pct = :change, min_confidence = :confidence, "
-                    "updated_by = :reviewer, updated_at = :now WHERE category = :category"
+                    "updated_by = :reviewer, updated_at = :now "
+                    "WHERE session_id = :session_id AND category = :category"
                 ),
                 {
                     "auto": float(row["auto_approve_limit"]),
@@ -274,6 +236,7 @@ def save_policies(policies: pd.DataFrame, reviewer: str) -> None:
                     "reviewer": reviewer,
                     "now": now,
                     "category": category,
+                    "session_id": _session_id(),
                 },
             )
         session.commit()

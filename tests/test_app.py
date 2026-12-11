@@ -1,11 +1,13 @@
 """Headless checks for Cairn Reorder desk. Run with ``pytest tests`` from the app folder.
 
-Each test gets its own SQLite file, so the shared demo database is untouched.
+Database-dependent checks use separate sessions on a provisioned test PostgreSQL database.
 """
 
 from __future__ import annotations
 
+import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 
@@ -24,11 +26,22 @@ from utils import rules, seed, store  # noqa: E402
 
 
 @pytest.fixture
-def at(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppTest:
-    monkeypatch.setenv("REORDER_DESK_DB_DIR", str(tmp_path))
-    st.cache_data.clear()
+def at(monkeypatch: pytest.MonkeyPatch) -> AppTest:
+    dsn = os.environ.get("REORDER_DESK_TEST_DATABASE_URL")
+    if not dsn:
+        pytest.skip("Set REORDER_DESK_TEST_DATABASE_URL for the external PostgreSQL test database.")
+    monkeypatch.setenv("REORDER_DESK_DATABASE_URL", dsn)
     st.cache_resource.clear()
-    return AppTest.from_file(APP, default_timeout=30).run()
+    app = AppTest.from_file(APP, default_timeout=30).run()
+    assert not app.error
+    return app
+
+
+def test_database_configuration_is_required(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("REORDER_DESK_DATABASE_URL", raising=False)
+    app = AppTest.from_file(APP, default_timeout=30).run()
+    assert not app.exception
+    assert "REORDER_DESK_DATABASE_URL" in app.error[0].value
 
 
 def metric(at: AppTest, label: str) -> Metric:
@@ -90,3 +103,28 @@ def test_activity_and_guardrails_render(at: AppTest) -> None:
     assert not at.exception
     assert at.title[0].value == "审批规则"
     assert int(metric(at, "超过订单金额上限").value) >= 0
+
+
+def test_parallel_approval_is_idempotent_and_session_scoped(
+    at: AppTest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first_session = at.session_state["reorder_session_id"]
+    second = AppTest.from_file(APP, default_timeout=30).run()
+    assert not second.error
+    second_session = second.session_state["reorder_session_id"]
+    assert first_session != second_session
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_session_id", lambda: first_session)
+        proposals = store.load_proposals()
+        pending = proposals[proposals["status"] == "pending"].iloc[0]
+        decision = store.Decision(str(pending.name), "approve", int(pending["proposed_qty"]), "")
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            outcomes = list(
+                workers.map(lambda _: store.record_decisions([decision], "Planner"), range(2))
+            )
+        assert sorted(outcomes) == [(0, 1), (1, 0)]
+        assert store.load_proposals().loc[pending.name, "status"] == "approved"
+
+    monkeypatch.setattr(store, "_session_id", lambda: second_session)
+    assert store.load_proposals().loc[pending.name, "status"] == "pending"

@@ -12,7 +12,7 @@ Demonstrates:
   ``SelectboxColumn``, notes, badge columns, and a ``ButtonColumn`` that opens
   a review drawer (``@st.dialog(position="right")``)
 - Server-side validation (whole cases, order caps, notes for large changes and
-  rejections) before writeback through ``st.connection`` (SQLAlchemy on SQLite)
+  rejections) before writeback through ``st.connection`` (SQLAlchemy on PostgreSQL)
 - The agent's reasoning as an ``st.status(type="step")`` timeline, plus stock
   projection and demand charts with ``st.echarts_chart``
 - Guardrails edited in place with a live preview of their effect on the queue
@@ -21,12 +21,12 @@ Demonstrates:
 - A teal light/dark brand theme with a CVD-checked chart palette that the
   charts take their colors from
 
-All data is synthetic, and every session gets its own database seeded with
-today's agent run. Replace ``utils/seed.py`` with your agent's output and
-``store.connection`` with your warehouse.
+All data is synthetic. PostgreSQL keeps each browser session's demo data isolated.
 """
 
 from pathlib import Path
+
+from sqlalchemy.exc import SQLAlchemyError
 
 from utils import labels, seed, store
 
@@ -44,7 +44,14 @@ st.html(STATIC / "streamlit-zh.html", unsafe_allow_javascript=True)
 logo_variant = "dark" if st.context.theme.type == "dark" else "light"
 st.logo(STATIC / f"logo-{logo_variant}.svg", size="large")
 
-store.ensure_ready()
+try:
+    store.ensure_ready()
+except store.DatabaseConfigurationError:
+    st.error("请通过 REORDER_DESK_DATABASE_URL 配置外部 PostgreSQL。")
+    st.stop()
+except SQLAlchemyError:
+    st.error("无法连接或初始化审批数据。请检查外部 PostgreSQL 连接和数据表。")
+    st.stop()
 
 page = st.navigation(
     [
