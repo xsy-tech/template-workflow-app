@@ -3,6 +3,9 @@
 # CVD validator in both modes (adjacent pairs; the first three slots also pass
 # all-pairs for scatter charts).
 
+[server]
+address = "0.0.0.0"
+
 [theme]
 font = "'Plus Jakarta Sans':https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@200..800&display=swap"
 headingFont = "'Plus Jakarta Sans':https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@200..800&display=swap"

@@ -10,6 +10,8 @@ Cairn Reorder desk is a Streamlit demo for reviewing synthetic purchase-order pr
 
 ## Local Development
 
+本地开发和容器中的服务统一监听 `0.0.0.0`，禁止将 `127.0.0.1` 用作监听地址。浏览器使用 `localhost`、宿主机 IP 或部署域名访问。
+
 From the repository root, create and activate a virtual environment with `python -m venv .venv` and `source .venv/bin/activate`.
 
 - `python -m pip install -r requirements.txt pytest` installs the runtime dependencies and test runner for Python 3.12.
